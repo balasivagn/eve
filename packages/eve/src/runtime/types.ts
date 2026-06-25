@@ -32,6 +32,7 @@ import type { InternalAgentDefinition } from "#shared/agent-definition.js";
 import type { InternalToolDefinitionWithExecuteFn } from "#shared/tool-definition.js";
 import type { SandboxBackend } from "#shared/sandbox-backend.js";
 import type { SandboxBootstrapContext, SandboxSessionContext } from "#shared/sandbox-definition.js";
+import type { PublicAgentRunnerDefinition } from "#shared/agent-definition.js";
 
 /**
  * Runtime-owned source ref describing one additive config module import.
@@ -296,7 +297,8 @@ export type ResolvedRuntimeDelegationNode =
  * Runtime-owned additive agent configuration resolved from `agent.ts`.
  */
 export type ResolvedAgentDefinition = Readonly<
-  Omit<InternalAgentDefinition, "build" | "source"> & {
+  Omit<InternalAgentDefinition, "build" | "runner" | "source"> & {
+    runner?: PublicAgentRunnerDefinition;
     source?: Readonly<NonNullable<InternalAgentDefinition["source"]>>;
   }
 >;

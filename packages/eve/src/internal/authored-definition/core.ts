@@ -1,6 +1,7 @@
 import type {
-  AgentDefinition,
   AgentBuildDefinition,
+  AgentDefinition,
+  AgentRunnerDefinition,
   AgentWorkflowDefinition,
 } from "#public/definitions/agent.js";
 import type { ScheduleDefinition, ScheduleRunHandler } from "#public/definitions/schedule.js";
@@ -18,10 +19,21 @@ import {
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
-type NormalizedAgentDefinition = Omit<AgentDefinition, "build"> & {
+type ModelAgentVariant = Extract<AgentDefinition, { model: unknown }>;
+type RunnerAgentVariant = Extract<AgentDefinition, { runner: unknown }>;
+
+type NormalizedAgentDefinition = {
+  model?: ModelAgentVariant["model"];
+  runner?: RunnerAgentVariant["runner"];
+  description?: string;
   build?: {
     externalDependencies?: Readonly<AgentBuildDefinition["externalDependencies"]>;
   };
+  compaction?: ModelAgentVariant["compaction"];
+  experimental?: AgentDefinition["experimental"];
+  modelContextWindowTokens?: ModelAgentVariant["modelContextWindowTokens"];
+  modelOptions?: ModelAgentVariant["modelOptions"];
+  outputSchema?: AgentDefinition["outputSchema"];
 };
 
 /**
@@ -46,16 +58,32 @@ export function normalizeAgentDefinition(
       "modelContextWindowTokens",
       "modelOptions",
       "outputSchema",
+      "runner",
     ],
     message,
   );
-  if (record.model === undefined) {
-    throw new Error(`${message} The "model" field is required.`);
+  const hasModel = record.model !== undefined;
+  const hasRunner = record.runner !== undefined;
+
+  if (!hasModel && !hasRunner) {
+    throw new Error(`${message} Either "model" or "runner" is required.`);
+  }
+  if (hasModel && hasRunner) {
+    throw new Error(
+      `${message} "model" and "runner" are mutually exclusive — provide one, not both.`,
+    );
   }
 
-  const definition: Mutable<NormalizedAgentDefinition> = {
-    model: record.model as NormalizedAgentDefinition["model"],
-  };
+  const definition: Mutable<NormalizedAgentDefinition> = {};
+
+  if (hasModel) {
+    definition.model = record.model as NormalizedAgentDefinition["model"];
+  } else {
+    if (record.modelContextWindowTokens !== undefined || record.modelOptions !== undefined) {
+      throw new Error(`${message} "modelContextWindowTokens" and "modelOptions" require "model".`);
+    }
+    definition.runner = normalizeAgentRunnerDefinition(record.runner, message);
+  }
 
   if (record.description !== undefined) {
     definition.description = expectString(record.description, message);
@@ -89,6 +117,20 @@ export function normalizeAgentDefinition(
   }
 
   return definition as Readonly<NormalizedAgentDefinition>;
+}
+
+function normalizeAgentRunnerDefinition(value: unknown, message: string): AgentRunnerDefinition {
+  const record = expectObjectRecord(value, message);
+  expectOnlyKnownKeys(record, ["type", "createStep"], message);
+
+  if (record.type !== "custom") {
+    throw new Error(`${message} "runner.type" must be "custom".`);
+  }
+
+  return {
+    type: "custom",
+    createStep: expectFunction(record.createStep, message) as AgentRunnerDefinition["createStep"],
+  };
 }
 
 function expectPositiveInteger(value: unknown, message: string): number {

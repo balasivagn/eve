@@ -1,7 +1,42 @@
 import type { LanguageModel } from "ai";
 import type { StandardJSONSchemaV1 } from "#compiled/@standard-schema/spec/index.js";
+import type { SessionCapabilities } from "#channel/types.js";
+import type { HarnessToolMap, HandleEventFn, StepFn } from "#harness/types.js";
+import type { RuntimeIdentity } from "#protocol/message.js";
 import type { JsonObject } from "#shared/json.js";
+import type { RunMode } from "#shared/run-mode.js";
 import type { ModuleSourceRef } from "#shared/source-ref.js";
+
+/**
+ * Runtime context passed to custom runner implementations.
+ */
+export interface AgentRunnerContext {
+  readonly capabilities?: SessionCapabilities;
+  readonly cwd?: string;
+  readonly handleEvent?: HandleEventFn;
+  readonly mode: RunMode;
+  readonly runtimeIdentity?: RuntimeIdentity;
+  readonly tools: HarnessToolMap;
+}
+
+/**
+ * Custom agent runner authored in `agent.ts`.
+ *
+ * Runners replace eve's default AI SDK tool-loop harness for the agent while
+ * still receiving eve's session, tool, mode, and event-stream boundaries.
+ */
+export interface PublicAgentRunnerDefinition {
+  readonly type: "custom";
+  readonly createStep: (context: AgentRunnerContext) => StepFn;
+}
+
+/**
+ * Compiled-side custom runner reference.
+ */
+export interface InternalAgentRunnerDefinition {
+  readonly type: "custom";
+  readonly source?: ModuleSourceRef;
+}
 
 /**
  * Optional overrides that eve forwards to the AI SDK model runtime call for
@@ -39,6 +74,12 @@ export type InternalAgentModelDefinition = {
   source?: ModuleSourceRef;
   providerOptions?: Record<string, JsonObject>;
 };
+
+/**
+ * Sentinel model ID used internally when an agent is configured with a custom
+ * runner instead of an AI SDK language model.
+ */
+export const CUSTOM_RUNNER_SENTINEL_MODEL_ID = "eve-custom-runner";
 
 /**
  * The model handle you assign to an agent's `model` field. This is the AI SDK
@@ -167,17 +208,14 @@ export type InternalAgentDefinition = {
   experimental?: AgentExperimentalDefinition;
   model: InternalAgentModelDefinition;
   outputSchema?: JsonObject;
+  runner?: InternalAgentRunnerDefinition;
   source?: ModuleSourceRef;
 };
 
 /**
- * Shared public definition for an agent.
- *
- * Identity is derived at compile time from `manifest.agentId` (the
- * package name or app-root basename). Authored definitions do not carry
- * a `name` field.
+ * Common optional fields shared by every public agent definition variant.
  */
-export type PublicAgentDefinition = {
+type PublicAgentDefinitionBase = {
   /**
    * Human-readable description of the agent's purpose. Required for
    * subagents (authored under `subagents/<id>/agent.ts`): surfaced to
@@ -192,21 +230,6 @@ export type PublicAgentDefinition = {
    */
   readonly experimental?: AgentExperimentalDefinition;
   /**
-   * Language model used for agent turns. Accepts an AI Gateway model ID or any
-   * AI SDK-compatible language model.
-   */
-  readonly model: PublicAgentModelDefinition;
-  /**
-   * Optional override for the primary model's context window size, in tokens.
-   *
-   * Escape hatch for cases where eve cannot resolve the model's metadata via
-   * the AI Gateway model catalog (e.g. a custom or unlisted model id). When
-   * set, eve uses this value verbatim and skips the AI Gateway lookup. Prefer
-   * leaving this unset so eve can stay in sync with provider metadata.
-   */
-  readonly modelContextWindowTokens?: number;
-  readonly modelOptions?: AgentModelOptionsDefinition;
-  /**
    * Optional structured return type used when this agent runs in task mode
    * (for example as a subagent, schedule, or remote job). Interactive
    * conversation turns ignore this field unless the client supplies a
@@ -214,3 +237,43 @@ export type PublicAgentDefinition = {
    */
   readonly outputSchema?: StandardJSONSchemaV1<unknown, unknown> | JsonObject;
 };
+
+/**
+ * Shared public definition for an agent.
+ *
+ * Identity is derived at compile time from `manifest.agentId` (the
+ * package name or app-root basename). Authored definitions do not carry
+ * a `name` field.
+ */
+export type PublicAgentDefinition = PublicAgentDefinitionBase &
+  (
+    | {
+        /**
+         * Language model used for agent turns. Accepts an AI Gateway model ID
+         * or any AI SDK-compatible language model.
+         */
+        readonly model: PublicAgentModelDefinition;
+        /**
+         * Optional override for the primary model's context window size, in
+         * tokens.
+         *
+         * Escape hatch for cases where eve cannot resolve the model's metadata
+         * via the AI Gateway model catalog (e.g. a custom or unlisted model id).
+         * When set, eve uses this value verbatim and skips the AI Gateway
+         * lookup. Prefer leaving this unset so eve can stay in sync with
+         * provider metadata.
+         */
+        readonly modelContextWindowTokens?: number;
+        readonly modelOptions?: AgentModelOptionsDefinition;
+        readonly runner?: never;
+      }
+    | {
+        /**
+         * Custom runner that replaces eve's default AI SDK tool loop.
+         */
+        readonly runner: PublicAgentRunnerDefinition;
+        readonly model?: never;
+        readonly modelContextWindowTokens?: never;
+        readonly modelOptions?: never;
+      }
+  );

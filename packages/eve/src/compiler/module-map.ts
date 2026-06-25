@@ -145,6 +145,10 @@ export function collectModuleRefsForManifest(
     moduleSourceRefs.set(manifest.config.source.sourceId, manifest.config.source);
   }
 
+  if (manifest.config.runner?.source !== undefined) {
+    moduleSourceRefs.set(manifest.config.runner.source.sourceId, manifest.config.runner.source);
+  }
+
   if (manifest.config.model.source !== undefined) {
     moduleSourceRefs.set(manifest.config.model.source.sourceId, manifest.config.model.source);
   }

@@ -15,6 +15,9 @@ import { createRuntimeToolRegistry } from "#runtime/tools/registry.js";
 import { createExecutionNodeStep } from "#execution/node-step.js";
 import { createSession } from "#execution/session.js";
 import { createStubSandboxRegistry } from "#internal/testing/stub-sandbox-registry.js";
+import type { AgentRunnerContext } from "#public/definitions/agent.js";
+import type { StepFn } from "#harness/types.js";
+import type { ResolvedAgent } from "#runtime/types.js";
 
 vi.mock("ai", () => ({
   ToolLoopAgent: vi.fn(),
@@ -195,12 +198,47 @@ function createTestTurnAgent(overrides?: Partial<RuntimeTurnAgent>): RuntimeTurn
   };
 }
 
+function createTestResolvedAgent(overrides: Partial<ResolvedAgent> = {}): ResolvedAgent {
+  return {
+    channels: [],
+    config: {
+      model: { id: "test-model" },
+      name: "test-agent",
+    },
+    connections: [],
+    disabledFrameworkChannels: [],
+    disabledFrameworkTools: [],
+    dynamicInstructionsResolvers: [],
+    dynamicSkillResolvers: [],
+    dynamicToolResolvers: [],
+    hooks: [],
+    metadata: {
+      agentRoot: "/tmp/test-agent",
+      appRoot: "/tmp/test-agent",
+      diagnosticsSummary: {
+        errors: 0,
+        warnings: 0,
+      },
+    },
+    sandbox: null,
+    skills: [],
+    tools: [],
+    workflowEnabled: false,
+    workspaceResourceRoot: {
+      logicalPath: "",
+      rootEntries: [],
+    },
+    workspaceSpec: { rootEntries: [] },
+    ...overrides,
+  };
+}
+
 function createTestNode(
   turnAgent?: RuntimeTurnAgent,
   overrides: Partial<ResolvedRuntimeAgentNode> = {},
 ): ResolvedRuntimeAgentNode {
   return {
-    agent: {} as ResolvedRuntimeAgentNode["agent"],
+    agent: createTestResolvedAgent(),
     channels: [],
     hookRegistry: createEmptyHookRegistry(),
     nodeId: "root",
@@ -227,6 +265,74 @@ function createNoopRuntime(): Runtime {
 }
 
 describe("createExecutionNodeStep", () => {
+  it("delegates execution to a custom runner when configured", async () => {
+    const createStep = vi.fn((context: AgentRunnerContext): StepFn => {
+      return vi.fn(async (session, input) => ({
+        next: {
+          done: true as const,
+          output: {
+            input,
+            toolNames: [...context.tools.keys()],
+          },
+        },
+        session,
+      }));
+    });
+    const rootNode = createTestNode(undefined, {
+      agent: {
+        ...createTestResolvedAgent({
+          config: {
+            model: { id: "eve-custom-runner" },
+            name: "custom-runner-agent",
+            runner: {
+              type: "custom",
+              createStep,
+            },
+          },
+        }),
+      },
+    });
+
+    const step = createExecutionNodeStep({
+      createRuntime: () => createNoopRuntime(),
+      cwd: "/tmp/custom-runner",
+      mode: "task",
+      modelResolutionScope: {
+        moduleMap: { nodes: {} },
+        nodeId: undefined,
+      },
+      node: rootNode,
+    });
+
+    const result = await step(
+      createSession({
+        continuationToken: "test-root",
+        sessionId: "sess-root",
+        turnAgent: rootNode.turnAgent,
+      }),
+      {
+        message: "Run through the custom runner.",
+      },
+    );
+
+    expect(result.next).toEqual({
+      done: true,
+      output: {
+        input: {
+          message: "Run through the custom runner.",
+        },
+        toolNames: ["agent"],
+      },
+    });
+    expect(createStep).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cwd: "/tmp/custom-runner",
+        mode: "task",
+      }),
+    );
+    expect(resolveRuntimeModelReference).not.toHaveBeenCalled();
+  });
+
   it("builds a usable harness step for the root node", async () => {
     vi.stubEnv("EVE_EXPERIMENTAL_CODE_MODE", "1");
 

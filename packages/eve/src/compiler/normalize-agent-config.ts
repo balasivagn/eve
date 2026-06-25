@@ -10,7 +10,10 @@ import { DEFAULT_AGENT_MODEL_ID } from "#shared/default-agent-model.js";
 import { toErrorMessage } from "#shared/errors.js";
 import { parseJsonObject, type JsonObject } from "#shared/json.js";
 import type { ModuleSourceRef } from "#shared/source-ref.js";
-import type { PublicAgentModelDefinition } from "#shared/agent-definition.js";
+import {
+  CUSTOM_RUNNER_SENTINEL_MODEL_ID,
+  type PublicAgentModelDefinition,
+} from "#shared/agent-definition.js";
 import type { CompiledAgentDefinition, CompiledRuntimeModelReference } from "#compiler/manifest.js";
 import type { CompiledRuntimeModelLimits } from "#compiler/model-catalog.js";
 import {
@@ -44,15 +47,28 @@ export async function compileAgentConfig(
       ? `Expected the default agent config to match the public eve shape.`
       : `Expected the agent config export "${configModule.exportName ?? "default"}" from "${configModulePath}" to match the public eve shape.`,
   );
-  const model = await normalizeAuthoredModelReference({
-    modelCatalog: context.modelCatalog,
-    purpose: "the primary compaction trigger model",
-    contextWindowTokens: definition.modelContextWindowTokens,
-    providerOptions: definition.modelOptions?.providerOptions,
-    source: configModule,
-    sourcePath: configModulePath,
-    value: definition.model,
-  });
+  const runner =
+    definition.runner === undefined
+      ? undefined
+      : {
+          type: "custom" as const,
+          source: requireConfigModuleForRunner(configModule),
+        };
+  const model =
+    runner === undefined
+      ? await normalizeAuthoredModelReference({
+          modelCatalog: context.modelCatalog,
+          purpose: "the primary compaction trigger model",
+          contextWindowTokens: definition.modelContextWindowTokens,
+          providerOptions: definition.modelOptions?.providerOptions,
+          source: configModule,
+          sourcePath: configModulePath,
+          value: definition.model!,
+        })
+      : {
+          id: CUSTOM_RUNNER_SENTINEL_MODEL_ID,
+          routing: { kind: "external" as const, provider: "custom-runner" },
+        };
   const compaction: {
     model?: CompiledRuntimeModelReference;
     thresholdPercent?: number;
@@ -69,12 +85,17 @@ export async function compileAgentConfig(
     model: CompiledRuntimeModelReference;
     name: string;
     outputSchema?: JsonObject;
+    runner?: CompiledAgentDefinition["runner"];
     source?: ModuleSourceRef;
   } = {
     compaction,
     model,
     name: manifest.agentId,
   };
+
+  if (runner !== undefined) {
+    compiledConfig.runner = runner;
+  }
 
   if (definition.description !== undefined) {
     compiledConfig.description = definition.description;
@@ -124,6 +145,19 @@ export async function compileAgentConfig(
   }
 
   return compiledConfig;
+}
+
+function requireConfigModuleForRunner(configModule: ModuleSourceRef | undefined): ModuleSourceRef {
+  if (configModule === undefined) {
+    throw new Error("Custom runners must be authored in an agent config module.");
+  }
+
+  return {
+    exportName: configModule.exportName,
+    sourceKind: "module",
+    logicalPath: configModule.logicalPath,
+    sourceId: configModule.sourceId,
+  };
 }
 
 function normalizeExperimentalDefinition(

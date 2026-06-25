@@ -52,6 +52,10 @@ export interface CreateExecutionNodeStepInput {
    * delegated child runs on the same workflow runtime as the parent.
    */
   readonly createRuntime: CreateRuntime;
+  /**
+   * Working directory for custom runners that need a filesystem/process root.
+   */
+  readonly cwd?: string;
   readonly handleEvent?: HandleEventFn;
   readonly mode: RunMode;
   readonly modelResolutionScope: RuntimeModelResolutionScope;
@@ -63,8 +67,22 @@ export interface CreateExecutionNodeStepInput {
  * tool, sandbox, and subagent wiring.
  */
 export function createExecutionNodeStep(input: CreateExecutionNodeStepInput): StepFn {
-  const resolveModel = createRuntimeModelResolver(input.modelResolutionScope);
   const tools = createNodeHarnessTools({ node: input.node });
+  const runtimeIdentity = buildRuntimeIdentity(input.node);
+  const runner = input.node.agent.config?.runner;
+
+  if (runner !== undefined) {
+    return runner.createStep({
+      capabilities: input.capabilities,
+      cwd: input.cwd,
+      handleEvent: input.handleEvent,
+      mode: input.mode,
+      runtimeIdentity,
+      tools,
+    });
+  }
+
+  const resolveModel = createRuntimeModelResolver(input.modelResolutionScope);
   return createToolLoopHarness({
     capabilities: input.capabilities,
     codeMode: resolveCodeModeEnabled(input.node.agent.config?.experimental?.codeMode),
@@ -73,7 +91,7 @@ export function createExecutionNodeStep(input: CreateExecutionNodeStepInput): St
     mode: input.mode,
     onCompaction: preserveFrameworkStateOnCompaction,
     resolveModel,
-    runtimeIdentity: buildRuntimeIdentity(input.node),
+    runtimeIdentity,
     tools,
   });
 }

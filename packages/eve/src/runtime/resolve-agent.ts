@@ -1,5 +1,6 @@
 import type { CompiledAgentNodeManifest, CompiledInstructions } from "#compiler/manifest.js";
 import type { CompiledModuleMap } from "#compiler/module-map.js";
+import { normalizeAgentDefinition } from "#internal/authored-definition/core.js";
 import { resolveChannelDefinition } from "#runtime/resolve-channel.js";
 
 // Re-exported so external consumers (tests, integrations) can keep
@@ -9,7 +10,10 @@ export { ResolveAgentError } from "#runtime/resolve-helpers.js";
 
 import { resolveConnectionDefinition } from "#runtime/resolve-connection.js";
 import { resolveHookDefinition } from "#runtime/resolve-hook.js";
-import { createResolvedModuleSourceRef } from "#runtime/resolve-helpers.js";
+import {
+  createResolvedModuleSourceRef,
+  loadResolvedModuleExport,
+} from "#runtime/resolve-helpers.js";
 import { resolveSandboxDefinition } from "#runtime/resolve-sandbox.js";
 import { resolveDynamicInstructionsDefinition } from "#runtime/resolve-dynamic-instructions.js";
 import { resolveDynamicSkillDefinition } from "#runtime/resolve-dynamic-skill.js";
@@ -100,7 +104,7 @@ export async function resolveAgent(input: ResolveAgentInput): Promise<ResolvedAg
   const workspaceResourceRoot = input.manifest.workspaceResourceRoot;
   const resolvedAgent: ResolvedAgent = {
     channels: resolvedChannels,
-    config: createResolvedAgentConfig(input.manifest),
+    config: await createResolvedAgentConfig(input.manifest, input.moduleMap, input.nodeId),
     connections: resolvedConnections,
     disabledFrameworkChannels,
     disabledFrameworkTools: [...input.manifest.disabledFrameworkTools],
@@ -144,13 +148,18 @@ function createResolvedInstructions(
   };
 }
 
-function createResolvedAgentConfig(manifest: CompiledAgentNodeManifest): ResolvedAgent["config"] {
+async function createResolvedAgentConfig(
+  manifest: CompiledAgentNodeManifest,
+  moduleMap: CompiledModuleMap,
+  nodeId: string | undefined,
+): Promise<ResolvedAgent["config"]> {
   const config: {
     compaction?: ResolvedAgent["config"]["compaction"];
     experimental?: ResolvedAgent["config"]["experimental"];
     model: ResolvedAgent["config"]["model"];
     name: string;
     outputSchema?: ResolvedAgent["config"]["outputSchema"];
+    runner?: ResolvedAgent["config"]["runner"];
     source?: ResolvedAgent["config"]["source"];
   } = {
     model:
@@ -216,9 +225,50 @@ function createResolvedAgentConfig(manifest: CompiledAgentNodeManifest): Resolve
     config.outputSchema = manifest.config.outputSchema;
   }
 
+  if (manifest.config.runner !== undefined) {
+    config.runner = await resolveAgentRunnerDefinition({
+      manifest,
+      moduleMap,
+      nodeId,
+    });
+  }
+
   if (manifest.config.source !== undefined) {
     config.source = createResolvedModuleSourceRef(manifest.config.source);
   }
 
   return config;
+}
+
+async function resolveAgentRunnerDefinition(input: {
+  readonly manifest: CompiledAgentNodeManifest;
+  readonly moduleMap: CompiledModuleMap;
+  readonly nodeId: string | undefined;
+}): Promise<NonNullable<ResolvedAgent["config"]["runner"]>> {
+  const runner = input.manifest.config.runner;
+  const source = runner?.source;
+  if (runner === undefined || source === undefined) {
+    throw new Error(
+      `Expected custom runner config for "${input.manifest.config.name}" to include a source.`,
+    );
+  }
+
+  const authoredConfig = await loadResolvedModuleExport({
+    definition: source,
+    kindLabel: "agent config",
+    moduleMap: input.moduleMap,
+    nodeId: input.nodeId,
+  });
+  const normalized = normalizeAgentDefinition(
+    authoredConfig,
+    `Expected the agent config export "${source.exportName ?? "default"}" from "${source.logicalPath}" to match the public eve shape.`,
+  );
+
+  if (normalized.runner === undefined) {
+    throw new Error(
+      `Expected the agent config export "${source.exportName ?? "default"}" from "${source.logicalPath}" to provide a custom runner.`,
+    );
+  }
+
+  return normalized.runner;
 }

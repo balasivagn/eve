@@ -8,9 +8,12 @@ export {
   type AgentExperimentalDefinition,
   type AgentModelDefinition,
   type AgentModelOptionsDefinition,
+  type AgentRunnerContext,
+  type AgentRunnerDefinition,
   type AgentWorkflowDefinition,
   type AgentWorkflowWorldDefinition,
   defineAgent,
+  defineRunner,
 } from "#public/definitions/agent.js";
 export {
   type RemoteAgentDefinition,

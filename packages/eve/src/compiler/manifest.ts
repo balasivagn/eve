@@ -21,6 +21,7 @@ import type {
   InternalAgentDefinition,
   InternalAgentModelDefinition,
   InternalAgentCompactionDefinition,
+  InternalAgentRunnerDefinition,
   AgentBuildDefinition,
   ModelRouting,
 } from "#shared/agent-definition.js";
@@ -97,6 +98,11 @@ export type CompiledRuntimeModelReference = InternalAgentModelDefinition & {
  * Normalized hosted-build configuration preserved in the compiled manifest.
  */
 type CompiledAgentBuildDefinition = AgentBuildDefinition;
+
+/**
+ * Normalized custom runner reference preserved in the compiled manifest.
+ */
+type CompiledAgentRunnerDefinition = InternalAgentRunnerDefinition;
 
 /**
  * Normalized authored compaction configuration preserved in the compiled
@@ -333,6 +339,13 @@ const compiledAgentCompactionDefinitionSchema: z.ZodType<CompiledAgentCompaction
   })
   .strict();
 
+const compiledAgentRunnerDefinitionSchema: z.ZodType<CompiledAgentRunnerDefinition> = z
+  .object({
+    type: z.literal("custom"),
+    source: moduleSourceRefSchema.optional(),
+  })
+  .strict();
+
 const compiledAgentConfigSchema: z.ZodType<CompiledAgentDefinition> = z
   .object({
     build: compiledAgentBuildDefinitionSchema.optional(),
@@ -348,6 +361,7 @@ const compiledAgentConfigSchema: z.ZodType<CompiledAgentDefinition> = z
     model: compiledRuntimeModelReferenceSchema,
     name: z.string(),
     outputSchema: jsonObjectSchema.optional(),
+    runner: compiledAgentRunnerDefinitionSchema.optional(),
     source: moduleSourceRefSchema.optional(),
   })
   .strict();
